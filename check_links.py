@@ -4,7 +4,7 @@ import sys
 import urllib.error
 import urllib.request
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urldefrag, urljoin, urlparse
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; link-checker/1.0)"}
 
@@ -29,14 +29,18 @@ def fetch(url, timeout):
 
 
 def check(url, timeout):
-    req = urllib.request.Request(url, headers=HEADERS, method="HEAD")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as res:
-            return res.status, res.geturl(), ""
-    except urllib.error.HTTPError as e:
-        return e.code, url, e.reason or ""
-    except Exception as e:
-        return 0, url, str(e)
+    # some sites reject HEAD but open fine in a browser, so retry with GET
+    for method in ("HEAD", "GET"):
+        req = urllib.request.Request(url, headers=HEADERS, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as res:
+                return res.status, res.geturl(), ""
+        except urllib.error.HTTPError as e:
+            if method == "HEAD" and e.code in (403, 405, 501):
+                continue
+            return e.code, url, e.reason or ""
+        except Exception as e:
+            return 0, url, str(e)
 
 
 def main():
@@ -60,7 +64,8 @@ def main():
     for href in page.links:
         if href.startswith(("mailto:", "tel:", "javascript:", "#")):
             continue
-        full = urljoin(final_url, href)
+        # /page#part1 and /page#part2 are the same page, check it once
+        full = urldefrag(urljoin(final_url, href))[0]
         if urlparse(full).scheme not in ("http", "https"):
             continue
         if full not in links:
